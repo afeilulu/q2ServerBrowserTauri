@@ -1,510 +1,1016 @@
-// Safe wrappers for Tauri APIs, as window.__TAURI__ might not be immediately available during early script evaluation on mobile WebViews.
+// Safe wrappers for Tauri APIs (mobile WebViews may initialize window.__TAURI__ asynchronously)
 const getTauri = () => window.__TAURI__;
+
 const invoke = (...args) => {
   const tauri = getTauri();
   if (tauri && tauri.core) {
     return tauri.core.invoke(...args);
   }
-  console.warn("Tauri invoke called, but window.__TAURI__.core is not ready yet.");
-  return Promise.reject("Tauri is not ready");
+  console.warn('Tauri invoke called before window.__TAURI__.core is ready.');
+  return Promise.reject(new Error('Tauri is not ready'));
 };
+
 const listen = (...args) => {
   const tauri = getTauri();
   if (tauri && tauri.event) {
     return tauri.event.listen(...args);
   }
-  console.warn("Tauri listen called, but window.__TAURI__.event is not ready yet.");
-  return Promise.reject("Tauri is not ready");
+  console.warn('Tauri listen called before window.__TAURI__.event is ready.');
+  return Promise.reject(new Error('Tauri is not ready'));
+};
+
+const DEFAULT_SETTINGS = {
+  minimize_to_tray: false,
+  refresh_interval: 30,
+  disable_notifications: false,
+  close_to_tray: true,
 };
 
 // App State
 let servers = [];
 let selectedServerAddr = null;
-let settings = {
-  minimize_to_tray: false,
-  refresh_interval: 30,
-  disable_notifications: false,
-  close_to_tray: true
-};
-let serverDetailsMap = new Map(); // addr -> queryResult
+let settings = { ...DEFAULT_SETTINGS };
+const serverDetailsMap = new Map(); // addr -> QueryResult
+const serverUpdatedAtMap = new Map(); // addr -> Date
+let pendingDeleteAddr = null;
+let isRefreshingAll = false;
+let toastTimer = null;
 
-// DOM Elements
-const appContainerEl = document.querySelector('.app-container');
+// DOM References
+const appEl = document.getElementById('app');
+const topBarEl = document.getElementById('top-bar');
+const workspaceEl = document.getElementById('workspace-main');
+const settingsViewEl = document.getElementById('settings-view');
+
+const onlineSummaryPillEl = document.getElementById('online-summary-pill');
+const onlineSummaryTextEl = document.getElementById('online-summary-text');
 const serverListEl = document.getElementById('server-list');
+const serverCountTextEl = document.getElementById('server-count-text');
+const mobilePollHintEl = document.getElementById('mobile-poll-hint');
+
 const emptyDetailsEl = document.getElementById('empty-details');
 const serverDetailsEl = document.getElementById('server-details');
-const backToListBtn = document.getElementById('back-to-list-btn');
-
-// Expose goBackToList globally for direct inline onclick trigger
-window.goBackToList = function() {
-  window.history.back();
-};
+const mobileDetailDotEl = document.getElementById('mobile-detail-dot');
+const mobileDetailTitleEl = document.getElementById('mobile-detail-title');
 
 const detailNameEl = document.getElementById('detail-server-name');
+const detailStatusBadgeEl = document.getElementById('detail-status-badge');
+const detailStatusTextEl = document.getElementById('detail-status-text');
+const detailHostnameEl = document.getElementById('detail-hostname');
 const detailAddrEl = document.getElementById('detail-server-addr');
-const detailMapEl = document.getElementById('detail-server-map');
-const detailPlayersCountEl = document.getElementById('detail-server-players-count');
-const detailPingEl = document.getElementById('detail-server-ping');
+const copyAddrBtn = document.getElementById('copy-addr-btn');
+const copyAddrLabelEl = document.getElementById('copy-addr-label');
+
+const detailPingValEl = document.getElementById('detail-ping-val');
+const detailPingDescEl = document.getElementById('detail-ping-desc');
+const detailMapValEl = document.getElementById('detail-map-val');
+const detailMapDescEl = document.getElementById('detail-map-desc');
+const detailPlayersValEl = document.getElementById('detail-players-val');
+const detailCapacityPctEl = document.getElementById('detail-capacity-pct');
+const detailCapacityFillEl = document.getElementById('detail-capacity-fill');
+const playersCountBadgeEl = document.getElementById('players-count-badge');
 const playersListBodyEl = document.getElementById('players-list-body');
+const mobileLastUpdatedEl = document.getElementById('mobile-last-updated');
 
 const statusTextEl = document.getElementById('status-text');
+const pollSummaryTextEl = document.getElementById('poll-summary-text');
+
+// Buttons & Forms
+const refreshAllBtn = document.getElementById('refresh-all-btn');
+const openSettingsBtn = document.getElementById('open-settings-btn');
+const addServerBtn = document.getElementById('add-server-btn');
+const mobileFabAddBtn = document.getElementById('mobile-fab-add');
+
+const refreshSingleBtn = document.getElementById('refresh-btn');
+const deleteBtn = document.getElementById('delete-btn');
+const mobileBackBtn = document.getElementById('mobile-back-btn');
+const mobileBottomRefreshBtn = document.getElementById('mobile-bottom-refresh-btn');
+
+const tabServersBtn = document.getElementById('tab-servers-btn');
+const tabSettingsBtn = document.getElementById('tab-settings-btn');
+
+// Settings DOM
+const settingsBackBtn = document.getElementById('settings-back-btn');
+const cancelSettingsBtn = document.getElementById('cancel-settings-btn');
+const restoreDefaultsBtn = document.getElementById('restore-defaults-btn');
+const settingsForm = document.getElementById('settings-form');
+const enableNotifyInput = document.getElementById('enable-notify-input');
+const notifyDescEl = document.getElementById('notify-desc');
+const minimizeStartupInput = document.getElementById('minimize-startup-input');
+const closeTrayInput = document.getElementById('close-tray-input');
 
 // Modals
 const addModalEl = document.getElementById('add-modal');
-const settingsModalEl = document.getElementById('settings-modal');
-
-// Buttons
-const addServerBtn = document.getElementById('add-server-btn');
 const closeAddModalBtn = document.getElementById('close-add-modal');
 const cancelAddBtn = document.getElementById('cancel-add-btn');
 const addServerForm = document.getElementById('add-server-form');
+const serverNameInput = document.getElementById('server-name-input');
+const serverAddrInput = document.getElementById('server-addr-input');
 
-const settingsBtn = document.getElementById('settings-btn');
-const closeSettingsModalBtn = document.getElementById('close-settings-modal');
-const cancelSettingsBtn = document.getElementById('cancel-settings-btn');
-const settingsForm = document.getElementById('settings-form');
+const confirmModalEl = document.getElementById('confirm-modal');
+const closeConfirmModalBtn = document.getElementById('close-confirm-modal');
+const cancelConfirmBtn = document.getElementById('cancel-confirm-btn');
+const confirmDeleteBtn = document.getElementById('confirm-delete-btn');
+const confirmModalDescEl = document.getElementById('confirm-modal-desc');
 
-const refreshBtn = document.getElementById('refresh-btn');
-const deleteBtn = document.getElementById('delete-btn');
+const toastEl = document.getElementById('toast');
 
-// Init app
+const mobileMediaQuery = window.matchMedia('(max-width: 767px)');
+const isMobileViewport = () => mobileMediaQuery.matches;
+
+// Keep layout consistent if the user resizes across desktop/mobile breakpoint
+mobileMediaQuery.addEventListener('change', (e) => {
+  if (!e.matches) {
+    closeOpenSwipeRow();
+    // Switched to desktop: restore topBar/workspace if not in desktop settings
+    if (appEl.dataset.tab === 'settings') {
+      openDesktopSettings();
+    } else {
+      closeDesktopSettings();
+    }
+    if (!selectedServerAddr && servers.length > 0) {
+      selectServer(servers[0].addr, { pushHistory: false, fetchNow: false });
+    }
+  } else {
+    // Switched to mobile: ensure topBar/workspace aren't hidden by desktop settings classes
+    topBarEl.classList.remove('hidden');
+    workspaceEl.classList.remove('hidden');
+    if (settingsViewEl.classList.contains('hidden')) {
+      switchMobileTab('servers');
+    } else {
+      switchMobileTab('settings');
+    }
+  }
+});
+
+// Init
 window.addEventListener('DOMContentLoaded', async () => {
-  window.history.replaceState({ view: 'list' }, '');
+  window.history.replaceState({ view: 'list', tab: 'servers' }, '');
   setupEventListeners();
   await loadSettings();
   await loadServers();
-  setupTauriEventListeners();
+  await setupTauriEventListeners();
 });
 
-// Listen to popstate for handling back navigation (both on-screen Back and physical Android Back buttons)
+// History navigation for mobile drill-down & Android hardware back button
 window.addEventListener('popstate', (event) => {
-  if (event.state && event.state.view === 'details') {
-    selectedServerAddr = event.state.addr;
+  const state = event.state || { view: 'list', tab: 'servers' };
+  if (state.view === 'details' && state.addr) {
+    selectedServerAddr = state.addr;
+    appEl.dataset.view = 'details';
     updateDetailsPanel(selectedServerAddr);
-    if (appContainerEl) {
-      appContainerEl.classList.add('show-details');
-    }
   } else {
-    if (appContainerEl) {
-      appContainerEl.classList.remove('show-details');
+    appEl.dataset.view = 'list';
+    if (isMobileViewport()) {
+      selectedServerAddr = null;
+      syncActiveServerCard();
     }
-    selectedServerAddr = null;
   }
 });
 
-// Setup Events
 function setupEventListeners() {
-  // Add Server Modals
-  addServerBtn.addEventListener('click', () => {
-    document.getElementById('server-name-input').value = '';
-    document.getElementById('server-addr-input').value = '';
+  // Add Server modal triggers
+  const openAddModal = () => {
+    serverNameInput.value = '';
+    serverAddrInput.value = '';
     addModalEl.classList.remove('hidden');
-    document.getElementById('server-name-input').focus();
+    requestAnimationFrame(() => serverNameInput.focus());
+  };
+
+  addServerBtn.addEventListener('click', openAddModal);
+  mobileFabAddBtn.addEventListener('click', openAddModal);
+
+  const closeAddModal = () => addModalEl.classList.add('hidden');
+  closeAddModalBtn.addEventListener('click', closeAddModal);
+  cancelAddBtn.addEventListener('click', closeAddModal);
+  addModalEl.addEventListener('click', (e) => {
+    if (e.target === addModalEl) closeAddModal();
   });
-  closeAddModalBtn.addEventListener('click', () => addModalEl.classList.add('hidden'));
-  cancelAddBtn.addEventListener('click', () => addModalEl.classList.add('hidden'));
-  
+
   addServerForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = document.getElementById('server-name-input').value.trim();
-    const addr = document.getElementById('server-addr-input').value.trim();
-    
-    if (name && addr) {
-      try {
-        updateStatus(`正在添加服务器 ${name}...`);
-        await invoke('add_server', { name, addr });
-        addModalEl.classList.add('hidden');
-        updateStatus(`服务器 ${name} 添加成功`);
-        await loadServers();
-      } catch (err) {
-        updateStatus(`添加服务器失败: ${err}`, true);
-      }
+    const name = serverNameInput.value.trim();
+    const addr = serverAddrInput.value.trim();
+    if (!name || !addr) return;
+
+    try {
+      setStatus(`正在添加 ${name}...`);
+      await invoke('add_server', { name, addr });
+      closeAddModal();
+      setStatus(`已添加服务器 ${name}`);
+      showToast(`已添加「${name}」`);
+      await loadServers();
+    } catch (err) {
+      setStatus(`添加失败: ${err}`, true);
+      showToast(`添加失败: ${err}`);
     }
   });
 
-  // Settings Modal
-  settingsBtn.addEventListener('click', () => {
-    document.getElementById('minimize-startup-input').checked = settings.minimize_to_tray;
-    document.getElementById('close-tray-input').checked = settings.close_to_tray;
-    
-    const radios = document.getElementsByName('refresh-interval');
-    for (let radio of radios) {
-      if (parseInt(radio.value) === settings.refresh_interval) {
-        radio.checked = true;
-      }
-    }
-    
-    document.getElementById('disable-notify-input').checked = settings.disable_notifications;
-    
-    // Disable notification checkbox if refresh is disabled
-    const disableNotifyCheckbox = document.getElementById('disable-notify-input');
-    if (settings.refresh_interval === 0) {
-      disableNotifyCheckbox.disabled = true;
-      disableNotifyCheckbox.checked = true;
-    } else {
-      disableNotifyCheckbox.disabled = false;
-    }
-
-    settingsModalEl.classList.remove('hidden');
+  // Delete confirmation modal
+  const closeConfirmModal = () => {
+    pendingDeleteAddr = null;
+    confirmModalEl.classList.add('hidden');
+  };
+  closeConfirmModalBtn.addEventListener('click', closeConfirmModal);
+  cancelConfirmBtn.addEventListener('click', closeConfirmModal);
+  confirmModalEl.addEventListener('click', (e) => {
+    if (e.target === confirmModalEl) closeConfirmModal();
   });
 
-  // Handle settings modal refresh linkage
-  document.getElementsByName('refresh-interval').forEach(radio => {
+  confirmDeleteBtn.addEventListener('click', async () => {
+    if (!pendingDeleteAddr) return;
+    const addrToDelete = pendingDeleteAddr;
+    const srv = servers.find((s) => s.addr === addrToDelete);
+    closeConfirmModal();
+
+    try {
+      setStatus(`正在移除 ${srv ? srv.name : addrToDelete}...`);
+      await invoke('delete_server', { addr: addrToDelete });
+      serverDetailsMap.delete(addrToDelete);
+      serverUpdatedAtMap.delete(addrToDelete);
+
+      if (selectedServerAddr === addrToDelete) {
+        selectedServerAddr = null;
+        serverDetailsEl.classList.add('hidden');
+        emptyDetailsEl.classList.remove('hidden');
+        if (isMobileViewport() && appEl.dataset.view === 'details') {
+          window.history.back();
+        }
+      }
+
+      setStatus('服务器已移除');
+      showToast('服务器已移除');
+      await loadServers();
+    } catch (err) {
+      setStatus(`移除失败: ${err}`, true);
+      showToast(`移除失败: ${err}`);
+    }
+  });
+
+  // Desktop & Mobile Settings navigation
+  openSettingsBtn.addEventListener('click', () => {
+    populateSettingsForm(settings);
+    openDesktopSettings();
+  });
+
+  settingsBackBtn.addEventListener('click', closeDesktopSettings);
+  cancelSettingsBtn.addEventListener('click', closeDesktopSettings);
+
+  tabServersBtn.addEventListener('click', () => switchMobileTab('servers'));
+  tabSettingsBtn.addEventListener('click', () => {
+    populateSettingsForm(settings);
+    switchMobileTab('settings');
+  });
+
+  restoreDefaultsBtn.addEventListener('click', () => {
+    populateSettingsForm(DEFAULT_SETTINGS);
+    showToast('已填入默认配置，点击保存生效');
+  });
+
+  document.getElementsByName('refresh-interval').forEach((radio) => {
     radio.addEventListener('change', (e) => {
-      const disableNotifyCheckbox = document.getElementById('disable-notify-input');
-      if (parseInt(e.target.value) === 0) {
-        disableNotifyCheckbox.checked = true;
-        disableNotifyCheckbox.disabled = true;
-      } else {
-        disableNotifyCheckbox.disabled = false;
-      }
+      syncNotifyAvailability(parseInt(e.target.value, 10));
     });
   });
 
-  closeSettingsModalBtn.addEventListener('click', () => settingsModalEl.classList.add('hidden'));
-  cancelSettingsBtn.addEventListener('click', () => settingsModalEl.classList.add('hidden'));
-  
   settingsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const minimize = document.getElementById('minimize-startup-input').checked;
-    const closeTray = document.getElementById('close-tray-input').checked;
-    
-    let interval = 30;
-    const radios = document.getElementsByName('refresh-interval');
-    for (let radio of radios) {
-      if (radio.checked) {
-        interval = parseInt(radio.value);
-        break;
-      }
-    }
-    
-    const disableNotify = document.getElementById('disable-notify-input').checked;
-    
+    const interval = getSelectedInterval();
     const newSettings = {
-      minimize_to_tray: minimize,
+      minimize_to_tray: minimizeStartupInput.checked,
       refresh_interval: interval,
-      disable_notifications: disableNotify,
-      close_to_tray: closeTray
+      disable_notifications: interval === 0 ? true : !enableNotifyInput.checked,
+      close_to_tray: closeTrayInput.checked,
     };
 
     try {
-      updateStatus('正在保存设置...');
+      setStatus('正在保存设置...');
       await invoke('save_settings', { settings: newSettings });
       settings = newSettings;
-      settingsModalEl.classList.add('hidden');
-      updateStatus('设置保存成功');
+      updatePollSummaryText();
+      setStatus('偏好设置已保存');
+      showToast('设置已保存');
+      if (!isMobileViewport()) {
+        closeDesktopSettings();
+      }
     } catch (err) {
-      updateStatus(`保存设置失败: ${err}`, true);
+      setStatus(`保存设置失败: ${err}`, true);
+      showToast(`保存失败: ${err}`);
     }
   });
 
-  // Details Actions
-  refreshBtn.addEventListener('click', async () => {
-    if (selectedServerAddr) {
-      await refreshSingleServer(selectedServerAddr);
-    }
+  // Refresh & Detail Actions
+  refreshAllBtn.addEventListener('click', refreshAllServers);
+  refreshSingleBtn.addEventListener('click', () => {
+    if (selectedServerAddr) refreshSingleServer(selectedServerAddr, true);
+  });
+  mobileBottomRefreshBtn.addEventListener('click', () => {
+    if (selectedServerAddr) refreshSingleServer(selectedServerAddr, true);
   });
 
-  deleteBtn.addEventListener('click', async () => {
+  deleteBtn.addEventListener('click', () => {
     if (!selectedServerAddr) return;
-    const srv = servers.find(s => s.addr === selectedServerAddr);
-    if (!srv) return;
-    
-    if (confirm(`确定要删除服务器 "${srv.name}" 吗？`)) {
-      try {
-        updateStatus(`正在删除服务器 ${srv.name}...`);
-        await invoke('delete_server', { addr: selectedServerAddr });
-        updateStatus(`服务器已删除`);
-        
-        serverDetailsMap.delete(selectedServerAddr);
-        serverDetailsEl.classList.add('hidden');
-        emptyDetailsEl.classList.remove('hidden');
-        window.history.back();
-        
-        await loadServers();
-      } catch (err) {
-        updateStatus(`删除服务器失败: ${err}`, true);
+    const srv = servers.find((s) => s.addr === selectedServerAddr);
+    if (srv) requestDeleteServer(srv);
+  });
+
+  serverListEl.addEventListener('scroll', closeOpenSwipeRow, { passive: true });
+
+  mobileBackBtn.addEventListener('click', () => {
+    window.history.back();
+  });
+
+  copyAddrBtn.addEventListener('click', async () => {
+    if (!selectedServerAddr) return;
+    await copyText(selectedServerAddr);
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!addModalEl.classList.contains('hidden')) {
+        closeAddModal();
+      } else if (!confirmModalEl.classList.contains('hidden')) {
+        closeConfirmModal();
+      } else if (!isMobileViewport() && !settingsViewEl.classList.contains('hidden')) {
+        closeDesktopSettings();
       }
     }
   });
+}
 
-  // Back button for mobile
-  if (backToListBtn) {
-    backToListBtn.addEventListener('click', () => {
-      window.history.back();
-    });
+function openDesktopSettings() {
+  topBarEl.classList.add('hidden');
+  workspaceEl.classList.add('hidden');
+  settingsViewEl.classList.remove('hidden');
+}
+
+function closeDesktopSettings() {
+  settingsViewEl.classList.add('hidden');
+  topBarEl.classList.remove('hidden');
+  workspaceEl.classList.remove('hidden');
+}
+
+function switchMobileTab(tab) {
+  appEl.dataset.tab = tab;
+  tabServersBtn.classList.toggle('active', tab === 'servers');
+  tabSettingsBtn.classList.toggle('active', tab === 'settings');
+  if (tab === 'settings') {
+    settingsViewEl.classList.remove('hidden');
+  } else {
+    settingsViewEl.classList.add('hidden');
   }
 }
 
-// Listen for background updates from Rust
-async function setupTauriEventListeners() {
-  await listen('server-status-updated', (event) => {
-    const { addr, result } = event.payload;
-    serverDetailsMap.set(addr, result);
-    
-    // Update the UI card for this server in the sidebar
-    updateServerListItemUI(addr, result);
-    
-    // If this is the currently selected server, update the details panel
-    if (selectedServerAddr === addr) {
-      updateDetailsPanel(addr);
-      updateStatus('自动刷新完成');
+function populateSettingsForm(cfg) {
+  minimizeStartupInput.checked = Boolean(cfg.minimize_to_tray);
+  closeTrayInput.checked = Boolean(cfg.close_to_tray);
+
+  const radios = document.getElementsByName('refresh-interval');
+  let matched = false;
+  radios.forEach((radio) => {
+    if (parseInt(radio.value, 10) === Number(cfg.refresh_interval)) {
+      radio.checked = true;
+      matched = true;
     }
   });
+  if (!matched && radios.length > 0) {
+    // Fall back to 30s if custom interval exists
+    for (const radio of radios) {
+      if (radio.value === '30') radio.checked = true;
+    }
+  }
+
+  enableNotifyInput.checked = !cfg.disable_notifications;
+  syncNotifyAvailability(Number(cfg.refresh_interval));
 }
 
-// Load settings from backend
+function syncNotifyAvailability(interval) {
+  if (interval === 0) {
+    enableNotifyInput.checked = false;
+    enableNotifyInput.disabled = true;
+    notifyDescEl.textContent = '请先开启后台自动刷新以启用新玩家通知';
+  } else {
+    enableNotifyInput.disabled = false;
+    notifyDescEl.textContent = '后台刷新检测到新玩家加入时发送系统通知';
+  }
+}
+
+function getSelectedInterval() {
+  for (const radio of document.getElementsByName('refresh-interval')) {
+    if (radio.checked) return parseInt(radio.value, 10);
+  }
+  return 30;
+}
+
+// Listen for background polling events from Rust
+async function setupTauriEventListeners() {
+  try {
+    await listen('server-status-updated', (event) => {
+      const { addr, result } = event.payload;
+      serverDetailsMap.set(addr, result);
+      serverUpdatedAtMap.set(addr, new Date());
+
+      updateServerListItemUI(addr, result);
+      updateOnlineSummary();
+
+      if (selectedServerAddr === addr) {
+        updateDetailsPanel(addr);
+        setStatus('后台自动刷新完成');
+      }
+    });
+  } catch (err) {
+    console.warn('Failed to attach Tauri event listener:', err);
+  }
+}
+
 async function loadSettings() {
   try {
     settings = await invoke('get_settings');
+    updatePollSummaryText();
   } catch (err) {
     console.error('Failed to load settings:', err);
   }
 }
 
-// Load servers from backend
 async function loadServers() {
   try {
     servers = await invoke('get_servers');
     renderServerList();
-    
-    // Query each server in background on startup to populate state
-    servers.forEach(srv => {
-      refreshSingleServer(srv.addr, false);
-    });
+    updateOnlineSummary();
+
+    if (!isMobileViewport() && servers.length > 0) {
+      const stillExists = servers.some((s) => s.addr === selectedServerAddr);
+      if (!stillExists) {
+        selectServer(servers[0].addr, { pushHistory: false, fetchNow: false });
+      }
+    } else if (servers.length === 0) {
+      selectedServerAddr = null;
+      serverDetailsEl.classList.add('hidden');
+      emptyDetailsEl.classList.remove('hidden');
+    }
+
+    await refreshAllServers();
   } catch (err) {
-    updateStatus(`加载服务器列表失败: ${err}`, true);
+    setStatus(`加载服务器列表失败: ${err}`, true);
   }
 }
 
-// Perform status query on single server
-async function refreshSingleServer(addr, updateUI = true) {
-  if (updateUI && selectedServerAddr === addr) {
-    updateStatus('正在查询服务器状态...');
-    refreshBtn.disabled = true;
-    refreshBtn.classList.add('loading');
+async function refreshAllServers() {
+  if (isRefreshingAll || servers.length === 0) return;
+  isRefreshingAll = true;
+  refreshAllBtn.disabled = true;
+  refreshAllBtn.classList.add('is-spinning');
+  setStatus('正在刷新全部服务器...');
+
+  try {
+    await Promise.all(servers.map((srv) => refreshSingleServer(srv.addr, false)));
+    setStatus('全部服务器状态已更新');
+  } finally {
+    isRefreshingAll = false;
+    refreshAllBtn.disabled = false;
+    refreshAllBtn.classList.remove('is-spinning');
   }
-  
+}
+
+async function refreshSingleServer(addr, showFeedback = true) {
+  const isCurrent = selectedServerAddr === addr;
+  if (showFeedback && isCurrent) {
+    setStatus('正在查询服务器状态...');
+    setSingleRefreshLoading(true);
+  }
+
   try {
     const result = await invoke('query_server', { addr });
     serverDetailsMap.set(addr, result);
-    
+    serverUpdatedAtMap.set(addr, new Date());
+
     updateServerListItemUI(addr, result);
-    
+    updateOnlineSummary();
+
     if (selectedServerAddr === addr) {
       updateDetailsPanel(addr);
-      updateStatus('服务器状态已更新');
+      if (showFeedback) {
+        setStatus(result.is_online ? '服务器状态已更新' : '服务器无响应');
+      }
     }
   } catch (err) {
     console.error(`Query failed for ${addr}:`, err);
-    if (selectedServerAddr === addr) {
-      updateStatus(`查询失败: ${err}`, true);
+    if (showFeedback && selectedServerAddr === addr) {
+      setStatus(`查询失败: ${err}`, true);
     }
   } finally {
-    if (updateUI && selectedServerAddr === addr) {
-      refreshBtn.disabled = false;
-      refreshBtn.classList.remove('loading');
+    if (showFeedback && selectedServerAddr === addr) {
+      setSingleRefreshLoading(false);
     }
   }
 }
 
-// Render server list in sidebar
+function setSingleRefreshLoading(loading) {
+  refreshSingleBtn.disabled = loading;
+  mobileBottomRefreshBtn.disabled = loading;
+  refreshSingleBtn.classList.toggle('is-spinning', loading);
+}
+
+const SWIPE_ACTION_WIDTH = 78;
+let openSwipeRow = null;
+
+function closeOpenSwipeRow() {
+  if (!openSwipeRow) return;
+  const item = openSwipeRow.querySelector('.server-item');
+  openSwipeRow.classList.remove('is-open', 'is-swiping');
+  if (item) {
+    item.style.transform = '';
+  }
+  openSwipeRow = null;
+}
+
+function requestDeleteServer(srv) {
+  if (!srv) return;
+  pendingDeleteAddr = srv.addr;
+  confirmModalDescEl.textContent = `确定要移除服务器「${srv.name}」(${srv.addr}) 吗？此操作无法撤销。`;
+  confirmModalEl.classList.remove('hidden');
+}
+
 function renderServerList() {
+  openSwipeRow = null;
   serverListEl.innerHTML = '';
-  
+  serverCountTextEl.textContent = `共 ${servers.length} 台服务器`;
+
   if (servers.length === 0) {
-    serverListEl.innerHTML = `
-      <div class="list-empty-state">
-        <p>暂无服务器，请添加</p>
-      </div>
-    `;
+    const empty = document.createElement('div');
+    empty.className = 'list-empty-state';
+    const title = document.createElement('p');
+    title.textContent = '暂无服务器';
+    const hint = document.createElement('span');
+    hint.className = 'muted-hint';
+    hint.textContent = isMobileViewport() ? '点击右下角 + 添加服务器' : '点击右上角「添加服务器」开始监控';
+    empty.append(title, hint);
+    serverListEl.appendChild(empty);
     return;
   }
-  
-  servers.forEach(srv => {
+
+  servers.forEach((srv) => {
+    const row = document.createElement('div');
+    row.className = 'server-swipe-row';
+
+    // Hidden delete button revealed on mobile left-swipe
+    const deleteActionBtn = document.createElement('button');
+    deleteActionBtn.type = 'button';
+    deleteActionBtn.className = 'swipe-delete-action';
+    deleteActionBtn.setAttribute('aria-label', `删除 ${srv.name}`);
+    deleteActionBtn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>删除</span>';
+    deleteActionBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeOpenSwipeRow();
+      requestDeleteServer(srv);
+    });
+
     const item = document.createElement('div');
     item.className = 'server-item';
     item.dataset.addr = srv.addr;
     if (selectedServerAddr === srv.addr) {
       item.classList.add('active');
     }
-    
-    const status = serverDetailsMap.get(srv.addr) || { is_online: false, players: [] };
-    const onlineClass = status.is_online ? 'online' : 'offline';
-    const playersText = status.is_online && status.server_info 
-      ? `${status.players.length}/${status.server_info.max_clients}` 
-      : '-/-';
-      
-    const mapText = status.is_online && status.server_info && status.server_info.map_name
-      ? status.server_info.map_name
-      : '';
-      
-    const pingText = status.is_online ? `● ${status.ping}ms` : '';
-    let pingClass = 'ping-low';
-    if (status.ping >= 150) pingClass = 'ping-high';
-    else if (status.ping >= 50) pingClass = 'ping-medium';
 
-    item.innerHTML = `
-      <div class="server-item-row1">
-        <div class="server-name-wrapper">
-          <span class="status-dot ${onlineClass}"></span>
-          <span class="server-name" title="${srv.name}">${srv.name}</span>
-        </div>
-        <span class="player-badge">${playersText}</span>
-      </div>
-      <div class="server-item-row2">
-        <span class="server-address-map">${srv.addr}${mapText ? ' | ' + mapText : ''}</span>
-        <span class="server-ping ${pingClass}">${pingText}</span>
-      </div>
-    `;
-    
-    item.addEventListener('click', () => {
-      selectServer(srv.addr);
-    });
-    
-    serverListEl.appendChild(item);
+    // Row 1: dot + name | ping/status
+    const topRow = document.createElement('div');
+    topRow.className = 'server-item-top';
+
+    const nameGroup = document.createElement('div');
+    nameGroup.className = 'server-name-group';
+
+    const dot = document.createElement('span');
+    dot.className = 'status-dot offline';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'server-name';
+    nameSpan.textContent = srv.name;
+    nameSpan.title = srv.name;
+
+    nameGroup.append(dot, nameSpan);
+
+    const pingSpan = document.createElement('span');
+    pingSpan.className = 'server-ping';
+
+    topRow.append(nameGroup, pingSpan);
+
+    // Row 2: map · players | mobile chevron
+    const metaRow = document.createElement('div');
+    metaRow.className = 'server-item-meta';
+
+    const mapPlayersSpan = document.createElement('span');
+    mapPlayersSpan.className = 'server-map-players';
+
+    const chevron = document.createElement('span');
+    chevron.className = 'roster-chevron';
+    chevron.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+    metaRow.append(mapPlayersSpan, chevron);
+
+    // Row 3: monospaced address
+    const addrDiv = document.createElement('div');
+    addrDiv.className = 'server-item-addr';
+    addrDiv.textContent = srv.addr;
+
+    item.append(topRow, metaRow, addrDiv);
+    applyCardData(item, serverDetailsMap.get(srv.addr));
+
+    attachSwipeBehavior(row, item, srv);
+
+    row.append(deleteActionBtn, item);
+    serverListEl.appendChild(row);
   });
 }
 
-// Update single item UI without full list re-render
-function updateServerListItemUI(addr, result) {
-  const item = serverListEl.querySelector(`.server-item[data-addr="${addr}"]`);
-  if (!item) return;
-  
-  const statusDot = item.querySelector('.status-dot');
-  const playerBadge = item.querySelector('.player-badge');
-  const addrMapSpan = item.querySelector('.server-address-map');
-  const pingSpan = item.querySelector('.server-ping');
-  
-  const srv = servers.find(s => s.addr === addr);
-  if (!srv) return;
-  
-  if (result.is_online) {
-    statusDot.className = 'status-dot online';
-    const max = result.server_info ? result.server_info.max_clients : 0;
-    playerBadge.textContent = `${result.players.length}/${max}`;
-    
-    const map = result.server_info && result.server_info.map_name ? result.server_info.map_name : '';
-    addrMapSpan.textContent = `${addr}${map ? ' | ' + map : ''}`;
-    
-    pingSpan.textContent = `● ${result.ping}ms`;
-    pingSpan.className = 'server-ping ' + (result.ping < 50 ? 'ping-low' : result.ping < 150 ? 'ping-medium' : 'ping-high');
-  } else {
-    statusDot.className = 'status-dot offline';
-    playerBadge.textContent = '-/-';
-    addrMapSpan.textContent = addr;
-    pingSpan.textContent = '';
-  }
-}
+function attachSwipeBehavior(row, item, srv) {
+  let startX = 0;
+  let startY = 0;
+  let baseOffset = 0;
+  let currentOffset = 0;
+  let gestureLock = null; // null | 'horizontal' | 'vertical'
+  let suppressClick = false;
 
-// Select a server and display details
-function selectServer(addr) {
-  selectedServerAddr = addr;
-  
-  // Update sidebar active selection
-  const items = serverListEl.querySelectorAll('.server-item');
-  items.forEach(item => {
-    if (item.dataset.addr === addr) {
-      item.classList.add('active');
-    } else {
-      item.classList.remove('active');
+  item.addEventListener('touchstart', (e) => {
+    if (!isMobileViewport() || e.touches.length !== 1) return;
+
+    if (openSwipeRow && openSwipeRow !== row) {
+      closeOpenSwipeRow();
     }
+
+    const touch = e.touches[0];
+    startX = touch.clientX;
+    startY = touch.clientY;
+    baseOffset = row.classList.contains('is-open') ? -SWIPE_ACTION_WIDTH : 0;
+    currentOffset = baseOffset;
+    gestureLock = null;
+    suppressClick = false;
+  }, { passive: true });
+
+  item.addEventListener('touchmove', (e) => {
+    if (!isMobileViewport() || e.touches.length !== 1 || gestureLock === 'vertical') return;
+
+    const touch = e.touches[0];
+    const dx = touch.clientX - startX;
+    const dy = touch.clientY - startY;
+
+    if (!gestureLock) {
+      if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
+        gestureLock = 'vertical';
+        return;
+      }
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+        gestureLock = 'horizontal';
+        row.classList.add('is-swiping');
+      } else {
+        return;
+      }
+    }
+
+    e.preventDefault();
+    suppressClick = true;
+
+    const rawOffset = baseOffset + dx;
+    currentOffset = Math.max(-SWIPE_ACTION_WIDTH, Math.min(0, rawOffset));
+    item.style.transform = `translateX(${currentOffset}px)`;
+  }, { passive: false });
+
+  const finishSwipe = () => {
+    if (gestureLock !== 'horizontal') return;
+    row.classList.remove('is-swiping');
+
+    if (currentOffset <= -SWIPE_ACTION_WIDTH / 2) {
+      row.classList.add('is-open');
+      item.style.transform = `translateX(-${SWIPE_ACTION_WIDTH}px)`;
+      openSwipeRow = row;
+    } else {
+      row.classList.remove('is-open');
+      item.style.transform = '';
+      if (openSwipeRow === row) openSwipeRow = null;
+    }
+    gestureLock = null;
+  };
+
+  item.addEventListener('touchend', finishSwipe, { passive: true });
+  item.addEventListener('touchcancel', finishSwipe, { passive: true });
+
+  item.addEventListener('click', () => {
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
+    if (row.classList.contains('is-open')) {
+      closeOpenSwipeRow();
+      return;
+    }
+    if (openSwipeRow && openSwipeRow !== row) {
+      closeOpenSwipeRow();
+      return;
+    }
+    selectServer(srv.addr, { pushHistory: isMobileViewport(), fetchNow: true });
   });
-  
-  // Show details panel
-  emptyDetailsEl.classList.add('hidden');
-  serverDetailsEl.classList.remove('hidden');
-  
-  // Push state to browser history so that physical Android back button works
-  window.history.pushState({ view: 'details', addr: addr }, '');
-
-  if (appContainerEl) {
-    appContainerEl.classList.add('show-details');
-  }
-  
-  // Fill in quick cache data
-  updateDetailsPanel(addr);
-  
-  // Fetch fresh query
-  refreshSingleServer(addr);
 }
 
-// Update the details panel based on cached/fresh results
-function updateDetailsPanel(addr) {
-  const srv = servers.find(s => s.addr === addr);
-  if (!srv) return;
-  
-  detailNameEl.textContent = srv.name;
-  detailAddrEl.textContent = srv.addr;
-  
-  const result = serverDetailsMap.get(addr);
-  if (result && result.is_online) {
-    const map = result.server_info ? result.server_info.map_name : '-';
-    const max = result.server_info ? result.server_info.max_clients : 0;
-    
-    detailMapEl.textContent = `地图: ${map}`;
-    detailPlayersCountEl.textContent = `玩家: ${result.players.length} / ${max}`;
-    detailPingEl.textContent = `延迟: ${result.ping}ms`;
-    
-    // Render players table
-    renderPlayersTable(result.players);
-  } else {
-    detailMapEl.textContent = '地图: -';
-    detailPlayersCountEl.textContent = '玩家: -';
-    detailPingEl.textContent = result && result.error ? '服务器离线 (无法连接)' : '延迟: -';
-    
-    playersListBodyEl.innerHTML = `
-      <tr>
-        <td colspan="3" class="table-empty">${result && result.error ? '服务器处于离线状态' : '正在获取数据...'}</td>
-      </tr>
-    `;
+function updateServerListItemUI(addr, result) {
+  const items = serverListEl.querySelectorAll('.server-item');
+  for (const item of items) {
+    if (item.dataset.addr === addr) {
+      applyCardData(item, result);
+      break;
+    }
   }
 }
 
-// Render online players table
-function renderPlayersTable(players) {
-  playersListBodyEl.innerHTML = '';
-  
-  if (players.length === 0) {
-    playersListBodyEl.innerHTML = `
-      <tr>
-        <td colspan="3" class="table-empty">暂无玩家在线</td>
-      </tr>
-    `;
+function applyCardData(item, result) {
+  const dot = item.querySelector('.status-dot');
+  const pingSpan = item.querySelector('.server-ping');
+  const mapPlayersSpan = item.querySelector('.server-map-players');
+
+  if (!result) {
+    item.classList.remove('is-offline');
+    dot.className = 'status-dot offline';
+    pingSpan.className = 'server-ping';
+    pingSpan.textContent = '查询中';
+    mapPlayersSpan.textContent = '等待响应...';
     return;
   }
-  
-  players.forEach(p => {
+
+  if (result.is_online) {
+    item.classList.remove('is-offline');
+    dot.className = 'status-dot online';
+    const pingVal = Number(result.ping) || 0;
+    pingSpan.textContent = `${pingVal} ms`;
+    pingSpan.className = `server-ping ${getPingClass(pingVal)}`;
+
+    const map = result.server_info && result.server_info.map_name ? result.server_info.map_name : '-';
+    const max = result.server_info ? result.server_info.max_clients : 0;
+    const count = Array.isArray(result.players) ? result.players.length : 0;
+    mapPlayersSpan.textContent = `${map} · ${count}/${max} 人`;
+  } else {
+    item.classList.add('is-offline');
+    dot.className = 'status-dot error';
+    pingSpan.textContent = '离线';
+    pingSpan.className = 'server-ping ping-offline';
+    mapPlayersSpan.textContent = result.error ? '连接超时' : '无法连接';
+  }
+}
+
+function selectServer(addr, { pushHistory = true, fetchNow = true } = {}) {
+  selectedServerAddr = addr;
+  syncActiveServerCard();
+
+  emptyDetailsEl.classList.add('hidden');
+  serverDetailsEl.classList.remove('hidden');
+
+  if (pushHistory) {
+    window.history.pushState({ view: 'details', addr }, '');
+  }
+
+  if (isMobileViewport()) {
+    appEl.dataset.view = 'details';
+  }
+
+  updateDetailsPanel(addr);
+
+  if (fetchNow) {
+    refreshSingleServer(addr, true);
+  }
+}
+
+function syncActiveServerCard() {
+  const items = serverListEl.querySelectorAll('.server-item');
+  items.forEach((item) => {
+    item.classList.toggle('active', item.dataset.addr === selectedServerAddr);
+  });
+}
+
+function updateDetailsPanel(addr) {
+  const srv = servers.find((s) => s.addr === addr);
+  if (!srv) return;
+
+  detailNameEl.textContent = srv.name;
+  mobileDetailTitleEl.textContent = srv.name;
+  detailAddrEl.textContent = srv.addr;
+
+  const result = serverDetailsMap.get(addr);
+  const updatedAt = serverUpdatedAtMap.get(addr);
+
+  if (!result) {
+    mobileDetailDotEl.className = 'status-dot offline';
+    detailStatusBadgeEl.className = 'inline-state-pill';
+    detailStatusTextEl.textContent = '查询中';
+    detailHostnameEl.textContent = '正在获取服务器信息...';
+    detailPingValEl.textContent = '--';
+    detailPingValEl.className = 'metric-value mono-num';
+    detailPingDescEl.textContent = '等待响应';
+    detailMapValEl.textContent = '-';
+    detailMapDescEl.textContent = 'Quake 2 地图';
+    detailPlayersValEl.textContent = '- / -';
+    detailCapacityPctEl.textContent = '0%';
+    detailCapacityFillEl.style.width = '0%';
+    playersCountBadgeEl.textContent = '0';
+    renderEmptyPlayersRow('正在获取玩家列表...');
+    mobileLastUpdatedEl.textContent = '正在查询...';
+    return;
+  }
+
+  if (result.is_online) {
+    const info = result.server_info || {};
+    const hostname = info.hostname || srv.name;
+    const mapName = info.map_name || '-';
+    const maxClients = Number(info.max_clients) || 0;
+    const players = Array.isArray(result.players) ? result.players : [];
+    const pingVal = Number(result.ping) || 0;
+    const pct = maxClients > 0 ? Math.min(100, Math.round((players.length / maxClients) * 100)) : 0;
+
+    mobileDetailDotEl.className = 'status-dot online';
+    detailStatusBadgeEl.className = 'inline-state-pill online';
+    detailStatusTextEl.textContent = '在线';
+    detailHostnameEl.textContent = hostname;
+
+    detailPingValEl.textContent = `${pingVal} ms`;
+    detailPingValEl.className = `metric-value mono-num ${getPingClass(pingVal)}`;
+    detailPingDescEl.textContent = getPingLabel(pingVal);
+
+    detailMapValEl.textContent = mapName;
+    detailMapDescEl.textContent = '当前运行地图';
+
+    detailPlayersValEl.textContent = `${players.length} / ${maxClients}`;
+    detailCapacityPctEl.textContent = `${pct}%`;
+    detailCapacityFillEl.style.width = `${pct}%`;
+
+    playersCountBadgeEl.textContent = String(players.length);
+    renderPlayersTable(players);
+  } else {
+    mobileDetailDotEl.className = 'status-dot error';
+    detailStatusBadgeEl.className = 'inline-state-pill offline';
+    detailStatusTextEl.textContent = '离线';
+    detailHostnameEl.textContent = result.error || '服务器无响应或连接超时';
+
+    detailPingValEl.textContent = '--';
+    detailPingValEl.className = 'metric-value mono-num ping-offline';
+    detailPingDescEl.textContent = '连接不可用';
+
+    detailMapValEl.textContent = '-';
+    detailMapDescEl.textContent = '未获取到地图';
+
+    detailPlayersValEl.textContent = '0 / 0';
+    detailCapacityPctEl.textContent = '0%';
+    detailCapacityFillEl.style.width = '0%';
+
+    playersCountBadgeEl.textContent = '0';
+    renderEmptyPlayersRow('服务器当前处于离线状态');
+  }
+
+  if (updatedAt) {
+    mobileLastUpdatedEl.textContent = `上次更新 ${formatTime(updatedAt)}`;
+  }
+}
+
+function renderPlayersTable(players) {
+  playersListBodyEl.innerHTML = '';
+
+  if (players.length === 0) {
+    renderEmptyPlayersRow('暂无玩家在线');
+    return;
+  }
+
+  const sorted = [...players].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+
+  sorted.forEach((player, idx) => {
     const tr = document.createElement('tr');
-    
+
     const tdName = document.createElement('td');
-    tdName.textContent = p.name;
-    
+    const nameWrap = document.createElement('span');
+    nameWrap.className = 'player-name-cell';
+    if (idx === 0 && sorted.length > 0) {
+      const leaderDot = document.createElement('span');
+      leaderDot.className = 'leader-dot';
+      leaderDot.title = '当前榜首';
+      nameWrap.appendChild(leaderDot);
+    }
+    const nameText = document.createElement('span');
+    nameText.textContent = player.name;
+    nameWrap.appendChild(nameText);
+    tdName.appendChild(nameWrap);
+
     const tdScore = document.createElement('td');
-    tdScore.textContent = p.score;
-    
+    tdScore.className = 'cell-score';
+    tdScore.textContent = String(player.score ?? '0');
+
     const tdPing = document.createElement('td');
-    const pingVal = parseInt(p.ping) || 0;
-    let pingClass = 'ping-low';
-    if (pingVal >= 150) pingClass = 'ping-high';
-    else if (pingVal >= 50) pingClass = 'ping-medium';
-    
-    tdPing.innerHTML = `<span class="${pingClass}">● ${pingVal}ms</span>`;
-    
-    tr.appendChild(tdName);
-    tr.appendChild(tdScore);
-    tr.appendChild(tdPing);
-    
+    tdPing.className = 'cell-ping';
+    const pingVal = parseInt(player.ping, 10) || 0;
+    const pingSpan = document.createElement('span');
+    pingSpan.className = getPingClass(pingVal);
+    pingSpan.textContent = `${pingVal} ms`;
+    tdPing.appendChild(pingSpan);
+
+    tr.append(tdName, tdScore, tdPing);
     playersListBodyEl.appendChild(tr);
   });
 }
 
-// Update status bar text
-function updateStatus(text, isError = false) {
-  statusTextEl.textContent = text;
-  if (isError) {
-    statusTextEl.style.color = 'var(--danger)';
+function renderEmptyPlayersRow(message) {
+  playersListBodyEl.innerHTML = '';
+  const tr = document.createElement('tr');
+  const td = document.createElement('td');
+  td.colSpan = 3;
+  td.className = 'table-empty';
+  td.textContent = message;
+  tr.appendChild(td);
+  playersListBodyEl.appendChild(tr);
+}
+
+function updateOnlineSummary() {
+  let onlineCount = 0;
+  servers.forEach((srv) => {
+    const res = serverDetailsMap.get(srv.addr);
+    if (res && res.is_online) onlineCount += 1;
+  });
+
+  onlineSummaryTextEl.textContent = `${onlineCount} 在线`;
+  onlineSummaryPillEl.classList.toggle('offline', onlineCount === 0);
+}
+
+function updatePollSummaryText() {
+  const interval = Number(settings.refresh_interval) || 0;
+  if (interval === 0) {
+    pollSummaryTextEl.textContent = '自动刷新已关闭 · 手动查询模式';
+    mobilePollHintEl.textContent = '自动刷新已关闭';
   } else {
-    statusTextEl.style.color = 'var(--text-secondary)';
+    const notifyLabel = settings.disable_notifications ? '上线通知已关闭' : '新玩家上线通知已开启';
+    pollSummaryTextEl.textContent = `每 ${interval} 秒自动刷新 · ${notifyLabel}`;
+    mobilePollHintEl.textContent = `每 ${interval} 秒自动刷新`;
   }
+}
+
+function getPingClass(ping) {
+  if (ping < 50) return 'ping-low';
+  if (ping < 150) return 'ping-medium';
+  return 'ping-high';
+}
+
+function getPingLabel(ping) {
+  if (ping < 50) return '极佳响应';
+  if (ping < 120) return '延迟良好';
+  return '延迟偏高';
+}
+
+function formatTime(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+async function copyText(text) {
+  let copied = false;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+
+  if (!copied) {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    document.body.removeChild(textarea);
+  }
+
+  if (copied) {
+    copyAddrBtn.classList.add('copied');
+    copyAddrLabelEl.textContent = '已复制';
+    showToast(`已复制 ${text}`);
+    setTimeout(() => {
+      copyAddrBtn.classList.remove('copied');
+      copyAddrLabelEl.textContent = '复制';
+    }, 1600);
+  } else {
+    showToast('复制失败，请手动选中地址复制');
+  }
+}
+
+function setStatus(text, isError = false) {
+  statusTextEl.textContent = text;
+  statusTextEl.classList.toggle('error', isError);
+}
+
+function showToast(message) {
+  toastEl.textContent = message;
+  toastEl.classList.remove('hidden');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.classList.add('hidden');
+  }, 2200);
 }

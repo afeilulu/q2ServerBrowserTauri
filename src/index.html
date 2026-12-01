@@ -2,196 +2,387 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Quake 2 Server Browser</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Q2 Browser</title>
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="main.js" defer></script>
 </head>
 <body>
-  <div class="app-container">
-    <!-- Sidebar -->
-    <aside class="sidebar">
-      <header class="sidebar-header">
-        <div class="app-logo">
-          <img src="assets/logo.png" alt="Logo" width="24" height="24" class="app-logo-img">
-          <h1>Q2 Browser</h1>
+  <div id="app" class="app-shell" data-view="list" data-tab="servers">
+
+    <!-- 桌面端顶部栏 / 移动端首页顶栏 -->
+    <header id="top-bar" class="top-bar pt-safe">
+      <div class="top-bar-left">
+        <div class="brand-mark" aria-hidden="true">
+          <img src="assets/logo.png" alt="" width="20" height="20">
         </div>
-        <button id="settings-btn" class="icon-btn" title="设置">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <span class="brand-title">Q2 Browser</span>
+        <span id="online-summary-pill" class="status-pill">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span id="online-summary-text">0 在线</span>
+        </span>
+      </div>
+
+      <div class="top-bar-actions">
+        <button id="refresh-all-btn" class="icon-btn" type="button" title="全部刷新" aria-label="全部刷新">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+        </button>
+        <button id="open-settings-btn" class="icon-btn desktop-only-flex" type="button" title="偏好设置" aria-label="偏好设置">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
         </button>
-      </header>
-
-      <div class="sidebar-actions">
-        <button id="add-server-btn" class="primary-btn">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <button id="add-server-btn" class="primary-btn desktop-only-flex" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="12" y1="5" x2="12" y2="19"></line>
             <line x1="5" y1="12" x2="19" y2="12"></line>
           </svg>
-          添加服务器
+          <span>添加服务器</span>
         </button>
       </div>
+    </header>
 
-      <div id="server-list" class="server-list scrollbar">
-        <!-- Servers will be dynamically loaded here -->
-        <div class="list-empty-state">
-          <p>暂无服务器</p>
+    <!-- 主工作区：桌面两栏 / 手机端主从切换 -->
+    <main id="workspace-main" class="workspace">
+
+      <!-- 左侧服务器列表（移动端作为首页视图） -->
+      <aside id="roster-pane" class="roster-pane">
+        <div id="server-list" class="server-list scrollbar">
+          <div class="list-empty-state">
+            <p>暂无服务器</p>
+            <span class="muted-hint">点击「添加服务器」开始监控</span>
+          </div>
         </div>
-      </div>
-    </aside>
-
-    <!-- Main Content Area -->
-    <main class="main-content">
-      <!-- Empty State -->
-      <section id="empty-details" class="details-empty-state">
-        <div class="empty-icon-wrapper">
-          <svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
-            <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
-            <line x1="6" y1="6" x2="6.01" y2="6"></line>
-            <line x1="6" y1="18" x2="6.01" y2="18"></line>
-          </svg>
+        <div class="roster-footer">
+          <span id="server-count-text" class="muted-caption">共 0 台服务器</span>
+          <span id="mobile-poll-hint" class="muted-caption mobile-only-inline">每 30 秒自动刷新</span>
         </div>
-        <h2>Quake 2 服务器浏览器</h2>
-        <p>在左侧选择一个服务器以查看详细状态和在线玩家列表，或点击“添加服务器”按钮新增监控。</p>
-      </section>
+      </aside>
 
-      <!-- Server Details View -->
-      <section id="server-details" class="server-details hidden">
-        <header class="details-header">
-          <div class="details-header-left">
-            <button id="back-to-list-btn" class="icon-btn mobile-only-btn" title="返回列表" onclick="goBackToList()">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="19" y1="12" x2="5" y2="12"></line>
-                <polyline points="12 19 5 12 12 5"></polyline>
-              </svg>
-            </button>
-            <div class="server-title-area">
-              <h2 id="detail-server-name">服务器名称</h2>
+      <!-- 右侧详情面板（移动端作为二级详情视图） -->
+      <section id="detail-pane" class="detail-pane">
+
+        <!-- 移动端详情顶栏 -->
+        <div class="mobile-detail-topbar mobile-only-flex pt-safe">
+          <button id="mobile-back-btn" class="ghost-link-btn" type="button">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            <span>返回</span>
+          </button>
+          <div class="mobile-detail-title-wrap">
+            <span id="mobile-detail-dot" class="status-dot offline" aria-hidden="true"></span>
+            <span id="mobile-detail-title" class="mobile-detail-title">服务器详情</span>
+          </div>
+        </div>
+
+        <!-- 空选择状态（仅桌面端显示） -->
+        <div id="empty-details" class="empty-details">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="6" rx="2"></rect>
+              <rect x="3" y="14" width="18" height="6" rx="2"></rect>
+              <line x1="7" y1="7" x2="7.01" y2="7"></line>
+              <line x1="7" y1="17" x2="7.01" y2="17"></line>
+            </svg>
+          </div>
+          <h2>选择一个服务器</h2>
+          <p>在左侧点击任意节点查看实时延迟、地图信息与在线玩家列表。</p>
+        </div>
+
+        <!-- 详情内容体 -->
+        <div id="server-details" class="server-details hidden scrollbar">
+          <!-- 头部身份与操作 -->
+          <div class="detail-header-card">
+            <div class="detail-identity">
+              <div class="detail-title-row">
+                <h1 id="detail-server-name">服务器名称</h1>
+                <span id="detail-status-badge" class="inline-state-pill">
+                  <span class="state-dot"></span>
+                  <span id="detail-status-text">查询中</span>
+                </span>
+              </div>
+              <p id="detail-hostname" class="detail-hostname">正在获取主机名...</p>
+              <div class="detail-endpoint-row">
+                <span id="detail-server-addr" class="mono-endpoint">127.0.0.1:27910</span>
+                <button id="copy-addr-btn" class="copy-pill-btn" type="button" title="复制地址">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span id="copy-addr-label">复制</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="detail-actions desktop-only-flex">
+              <button id="refresh-btn" class="secondary-btn" type="button">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                  <polyline points="21 3 21 9 15 9"></polyline>
+                </svg>
+                <span>立即测速</span>
+              </button>
+              <button id="delete-btn" class="icon-btn icon-btn-danger" type="button" title="删除服务器" aria-label="删除服务器">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+              </button>
             </div>
           </div>
-          <div class="server-meta-tags">
-            <span id="detail-server-addr" class="tag address-tag">127.0.0.1:27910</span>
-            <span id="detail-server-map" class="tag map-tag">地图: -</span>
-            <span id="detail-server-players-count" class="tag players-tag">玩家: -</span>
-            <span id="detail-server-ping" class="tag ping-tag">延迟: -</span>
-          </div>
-          <div class="details-actions">
-            <button id="refresh-btn" class="action-btn" title="手动刷新">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
-              </svg>
-              刷新
-            </button>
-            <button id="delete-btn" class="danger-btn" title="删除服务器">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="3 6 5 6 21 6"></polyline>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg>
-              删除
-            </button>
-          </div>
-        </header>
 
-        <!-- Player List Section -->
-        <div class="players-section">
-          <h3>在线玩家列表</h3>
-          <div class="table-container scrollbar">
-            <table class="players-table">
-              <thead>
-                <tr>
-                  <th>玩家名称</th>
-                  <th>积分 (Score)</th>
-                  <th>延迟 (Ping)</th>
-                </tr>
-              </thead>
-              <tbody id="players-list-body">
-                <!-- Players loaded dynamically -->
-                <tr>
-                  <td colspan="3" class="table-empty">暂无玩家在线</td>
-                </tr>
-              </tbody>
-            </table>
+          <!-- 三列核心指标 -->
+          <div class="metrics-grid">
+            <div class="metric-card">
+              <span class="metric-label">实时延迟</span>
+              <div class="metric-value mono-num" id="detail-ping-val">--</div>
+              <span class="metric-sub" id="detail-ping-desc">等待响应</span>
+            </div>
+            <div class="metric-card">
+              <span class="metric-label">当前地图</span>
+              <div class="metric-value mono-num" id="detail-map-val">-</div>
+              <span class="metric-sub" id="detail-map-desc">Quake 2 地图</span>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label-row">
+                <span class="metric-label">在线人数</span>
+                <span class="metric-ratio mono-num" id="detail-capacity-pct">0%</span>
+              </div>
+              <div class="metric-value mono-num" id="detail-players-val">- / -</div>
+              <div class="capacity-track" aria-hidden="true">
+                <div id="detail-capacity-fill" class="capacity-fill" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 在线玩家列表 -->
+          <div class="players-card">
+            <div class="players-card-header">
+              <h2>在线玩家 <span id="players-count-badge" class="count-badge mono-num">0</span></h2>
+              <span class="players-sort-hint">按得分降序</span>
+            </div>
+            <div class="table-wrap">
+              <table class="players-table">
+                <thead>
+                  <tr>
+                    <th class="col-player">玩家</th>
+                    <th class="col-score">得分</th>
+                    <th class="col-ping">延迟</th>
+                  </tr>
+                </thead>
+                <tbody id="players-list-body">
+                  <tr>
+                    <td colspan="3" class="table-empty">暂无玩家在线</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 移动端底部立即刷新操作 -->
+          <div class="mobile-detail-action mobile-only-block">
+            <button id="mobile-bottom-refresh-btn" class="secondary-btn full-width-btn" type="button">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                <polyline points="21 3 21 9 15 9"></polyline>
+              </svg>
+              <span>立即刷新</span>
+            </button>
+            <p id="mobile-last-updated" class="muted-caption center-caption">等待查询...</p>
           </div>
         </div>
       </section>
     </main>
-  </div>
 
-  <!-- Status Bar -->
-  <footer class="status-bar">
-    <span id="status-text">就绪</span>
-  </footer>
+    <!-- 偏好设置视图（桌面端独立单栏返回式视图 / 移动端设置 Tab 视图） -->
+    <section id="settings-view" class="settings-view hidden scrollbar pt-safe">
+      <div class="settings-container">
+        <div class="settings-header">
+          <button id="settings-back-btn" class="ghost-link-btn desktop-only-flex" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            <span>返回</span>
+          </button>
+          <h1 class="settings-title">偏好设置</h1>
+          <p class="settings-subtitle">管理自动刷新频率与通知提醒</p>
+        </div>
 
-  <!-- Add Server Modal -->
-  <div id="add-modal" class="modal-overlay hidden">
-    <div class="modal-card">
-      <header class="modal-header">
-        <h3>添加服务器</h3>
-        <button id="close-add-modal" class="close-btn">&times;</button>
-      </header>
-      <form id="add-server-form" class="modal-form">
-        <div class="form-group">
-          <label for="server-name-input">服务器名称</label>
-          <input type="text" id="server-name-input" placeholder="例如: My Quake 2 Server" required>
-        </div>
-        <div class="form-group">
-          <label for="server-addr-input">服务器地址 (IP:端口)</label>
-          <input type="text" id="server-addr-input" placeholder="例如: 192.168.1.100:27910" required>
-          <small class="form-help">端口可选，默认端口为 27910</small>
-        </div>
-        <div class="modal-footer">
-          <button type="button" id="cancel-add-btn" class="secondary-btn">取消</button>
-          <button type="submit" class="primary-btn">添加</button>
-        </div>
-      </form>
-    </div>
-  </div>
+        <form id="settings-form" class="settings-form">
+          <!-- 分组 1：自动刷新 -->
+          <div class="settings-group">
+            <div class="settings-block-head">
+              <div class="settings-label">后台自动刷新间隔</div>
+              <div class="settings-desc">定时静默查询服务器在线状态与玩家列表</div>
+            </div>
+            <div class="segmented-control" role="radiogroup" aria-label="后台自动刷新间隔">
+              <label class="segment-item">
+                <input type="radio" name="refresh-interval" value="0">
+                <span>关闭</span>
+              </label>
+              <label class="segment-item">
+                <input type="radio" name="refresh-interval" value="5">
+                <span>5 秒</span>
+              </label>
+              <label class="segment-item">
+                <input type="radio" name="refresh-interval" value="15">
+                <span>15 秒</span>
+              </label>
+              <label class="segment-item">
+                <input type="radio" name="refresh-interval" value="30" checked>
+                <span>30 秒</span>
+              </label>
+              <label class="segment-item">
+                <input type="radio" name="refresh-interval" value="60">
+                <span>60 秒</span>
+              </label>
+            </div>
+          </div>
 
-  <!-- Settings Modal -->
-  <div id="settings-modal" class="modal-overlay hidden">
-    <div class="modal-card">
-      <header class="modal-header">
-        <h3>应用设置</h3>
-        <button id="close-settings-modal" class="close-btn">&times;</button>
-      </header>
-      <form id="settings-form" class="modal-form">
-        <div class="form-group checkbox-group">
-          <input type="checkbox" id="minimize-startup-input">
-          <label for="minimize-startup-input">启动时最小化到系统托盘</label>
-        </div>
-        <div class="form-group checkbox-group">
-          <input type="checkbox" id="close-tray-input">
-          <label for="close-tray-input">点击关闭按钮时最小化到系统托盘</label>
-        </div>
-        <div class="form-group separator"></div>
-        <div class="form-group">
-          <label>自动刷新频率</label>
-          <div class="radio-group">
-            <label class="radio-label">
-              <input type="radio" name="refresh-interval" value="0"> 禁用
-            </label>
-            <label class="radio-label">
-              <input type="radio" name="refresh-interval" value="5"> 5秒
-            </label>
-            <label class="radio-label">
-              <input type="radio" name="refresh-interval" value="30"> 30秒
+          <!-- 分组 2：通知 -->
+          <div class="settings-group">
+            <label class="switch-row" for="enable-notify-input">
+              <div class="switch-info">
+                <span class="settings-label">新玩家上线通知</span>
+                <span id="notify-desc" class="settings-desc">后台刷新检测到新玩家加入时发送系统通知</span>
+              </div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="enable-notify-input">
+                <span class="toggle-track"></span>
+              </span>
             </label>
           </div>
+
+          <!-- 分组 3：桌面系统托盘（移动端自动隐藏） -->
+          <div id="tray-settings-group" class="settings-group desktop-only-block">
+            <label class="switch-row" for="minimize-startup-input">
+              <div class="switch-info">
+                <span class="settings-label">启动时最小化到托盘</span>
+                <span class="settings-desc">启动后隐藏主窗口，在后台托盘静默运行</span>
+              </div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="minimize-startup-input">
+                <span class="toggle-track"></span>
+              </span>
+            </label>
+
+            <div class="hairline-sep"></div>
+
+            <label class="switch-row" for="close-tray-input">
+              <div class="switch-info">
+                <span class="settings-label">关闭窗口时最小化到托盘</span>
+                <span class="settings-desc">点击关闭按钮时隐藏到系统托盘而非退出程序</span>
+              </div>
+              <span class="toggle-switch">
+                <input type="checkbox" id="close-tray-input">
+                <span class="toggle-track"></span>
+              </span>
+            </label>
+          </div>
+
+          <!-- 操作底栏 -->
+          <div class="settings-footer">
+            <button id="restore-defaults-btn" class="text-btn" type="button">恢复默认</button>
+            <div class="settings-footer-right">
+              <button id="cancel-settings-btn" class="secondary-btn desktop-only-flex" type="button">取消</button>
+              <button id="save-settings-btn" class="primary-btn settings-save-btn" type="submit">保存设置</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- 桌面端底部极简状态条 -->
+    <footer class="desktop-status-bar desktop-only-flex">
+      <span id="status-text" class="status-feedback">就绪</span>
+      <span id="poll-summary-text" class="status-meta">每 30 秒自动刷新 · 新玩家上线通知已开启</span>
+    </footer>
+
+    <!-- 移动端悬浮添加按钮（仅首页列表展示） -->
+    <button id="mobile-fab-add" class="mobile-fab mobile-only-flex" type="button" title="添加服务器" aria-label="添加服务器">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </button>
+
+    <!-- 移动端底部双 Tab 导航 -->
+    <nav id="mobile-tab-bar" class="mobile-tab-bar mobile-only-flex pb-safe" aria-label="主导航">
+      <button id="tab-servers-btn" class="tab-btn active" type="button" data-tab="servers">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="6" rx="2"></rect>
+          <rect x="3" y="14" width="18" height="6" rx="2"></rect>
+          <line x1="7" y1="7" x2="7.01" y2="7"></line>
+          <line x1="7" y1="17" x2="7.01" y2="17"></line>
+        </svg>
+        <span>服务器</span>
+      </button>
+      <button id="tab-settings-btn" class="tab-btn" type="button" data-tab="settings">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>设置</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 添加服务器极简弹窗 -->
+  <div id="add-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="add-modal-title">添加服务器</h2>
+        <button id="close-add-modal" class="icon-btn" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <form id="add-server-form" class="modal-form">
+        <div class="field-group">
+          <label for="server-name-input">服务器名称</label>
+          <input type="text" id="server-name-input" placeholder="例如：上海电信服" required autocomplete="off">
         </div>
-        <div class="form-group checkbox-group">
-          <input type="checkbox" id="disable-notify-input">
-          <label for="disable-notify-input">禁用玩家上线系统通知</label>
-          <small class="form-help block-help">（仅在启用自动刷新时有效）</small>
+        <div class="field-group">
+          <label for="server-addr-input">服务器地址</label>
+          <input type="text" id="server-addr-input" class="mono-input" placeholder="124.222.155.27:27910" required autocomplete="off">
+          <p class="field-hint">未指定端口时默认使用 :27910</p>
         </div>
-        <div class="modal-footer">
-          <button type="button" id="cancel-settings-btn" class="secondary-btn">取消</button>
-          <button type="submit" class="primary-btn">保存设置</button>
+        <div class="modal-actions">
+          <button id="cancel-add-btn" class="secondary-btn" type="button">取消</button>
+          <button type="submit" class="primary-btn">确认添加</button>
         </div>
       </form>
     </div>
   </div>
+
+  <!-- 删除确认极简弹窗 -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="confirm-modal-title">移除服务器</h2>
+        <button id="close-confirm-modal" class="icon-btn" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <p id="confirm-modal-desc" class="confirm-desc">确定要移除该服务器吗？此操作无法撤销。</p>
+      <div class="modal-actions">
+        <button id="cancel-confirm-btn" class="secondary-btn" type="button">取消</button>
+        <button id="confirm-delete-btn" class="danger-btn" type="button">确认移除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 轻提示 Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 </body>
 </html>

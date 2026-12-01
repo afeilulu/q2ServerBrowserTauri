@@ -1,0 +1,67 @@
+{
+  "projectId": "10753389097724269675",
+  "title": "Quake 2 Server Browser - Minimal Pro UI",
+  "designSystem": {
+    "assetId": "5260904130048381552",
+    "displayName": "Q2 Minimal Pro",
+    "colorMode": "DARK",
+    "primaryColor": "#E59035",
+    "secondaryColor": "#22C55E",
+    "tertiaryColor": "#EF4444",
+    "neutralColor": "#121316",
+    "headlineFont": "INTER",
+    "bodyFont": "NOTO_SANS",
+    "labelFont": "JETBRAINS_MONO",
+    "roundness": "ROUND_EIGHT"
+  },
+  "screens": [
+    {
+      "screenId": "2057928b016c4479afd3890bcc4f8278",
+      "slug": "desktop-console",
+      "title": "Q2 Browser - 服务器概览",
+      "deviceType": "DESKTOP",
+      "width": 2560,
+      "height": 2048
+    },
+    {
+      "screenId": "855dac8cc5c343c4817c0160ce64c93f",
+      "slug": "desktop-add-server",
+      "title": "Q2 Browser - 添加服务器弹窗",
+      "deviceType": "DESKTOP",
+      "width": 2560,
+      "height": 2048
+    },
+    {
+      "screenId": "33886d09069e47a49ab8c9ec6410e47d",
+      "slug": "desktop-settings",
+      "title": "Q2 Browser - 偏好设置",
+      "deviceType": "DESKTOP",
+      "width": 2560,
+      "height": 2048
+    },
+    {
+      "screenId": "8674821e0e7147daad708ec812686079",
+      "slug": "mobile-roster",
+      "title": "Q2 Browser - 移动端主页",
+      "deviceType": "MOBILE",
+      "width": 780,
+      "height": 1768
+    },
+    {
+      "screenId": "12f19865e1174c5a929a6322c5c46c69",
+      "slug": "mobile-detail",
+      "title": "Q2 Browser - 服务器详情",
+      "deviceType": "MOBILE",
+      "width": 780,
+      "height": 1768
+    },
+    {
+      "screenId": "e62e981b32d64112b4c90e1385814811",
+      "slug": "mobile-settings",
+      "title": "Q2 Browser - 移动端偏好设置",
+      "deviceType": "MOBILE",
+      "width": 780,
+      "height": 1768
+    }
+  ]
+}
